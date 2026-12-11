@@ -1,29 +1,34 @@
-#!/bin/bash
+# Pewma Arcade — Arquitectura Cloud en AWS (EFT)
 
-# 1. Apache, el cliente de PostgreSQL y jq
-dnf install -y httpd postgresql17 jq
-systemctl enable --now httpd
+Implementación y diseño de infraestructura en la nube de AWS para el lanzamiento oficial de **Pewma Arcade** (juego web 2048), desarrollado para el estudio independiente **Pewma Games SpA** (Valdivia, Chile).
 
-# 2. El juego, copiado desde el bucket privado
-aws s3 sync s3://pewma-vg-arcade /var/www/html
+- **Estudiante:** Victoria Gómez
+- **Asignatura:** Soluciones Cloud (`006D_OLS`) — Duoc UC
+- **Evaluación:** Evaluación Final Transversal (EFT)
+- **Región AWS:** `us-east-1` (Norte de Virginia)
+- **Prefijo de nomenclatura:** `pewma-vg-`
 
-# 3. La zona de disponibilidad de esta instancia
-ZONA=$(ec2-metadata --availability-zone | cut -d " " -f 2)
+## Arquitectura Implementada
 
-# 4. La contraseña de la base, leída desde Secrets Manager
-export PGPASSWORD=$(aws secretsmanager get-secret-value --region us-east-1 \
- --secret-id 'arn:aws:secretsmanager:us-east-1:456899762437:secret:rds!db-724a0c54-826b-47fc-8318-999b3fbd30e9-yNHf3v' \
- --query SecretString --output text | jq -r .password)
+1. **Red y Seguridad (Parte A):**
+   - **VPC:** `pewma-vg-vpc`
+   - **Subredes Públicas:** `pewma-vg-vpc-subnet-public1-us-east-1a` y `pewma-vg-vpc-subnet-public2-us-east-1b`.
+   - **Subredes Privadas:** `pewma-vg-vpc-subnet-private1-us-east-1a` y `pewma-vg-vpc-subnet-private2-us-east-1b`.
+   - **Security Groups:** `pewma-vg-sg-alb` (HTTP 80 desde Internet), `pewma-vg-sg-app` (HTTP 80 solo desde el ALB) y `pewma-vg-sg-db` (PostgreSQL 5432 solo desde las instancias EC2).
 
-# 5. El registro de esta instancia en la base
-export PGHOST=pewma-vg-db.czpkjuenjp3x.us-east-1.rds.amazonaws.com
-export PGUSER=postgres PGDATABASE=postgres
-psql -c "CREATE TABLE IF NOT EXISTS servidores \
- (nombre text, zona text, arranque timestamptz DEFAULT now())"
-psql -c "INSERT INTO servidores (nombre, zona) VALUES ('$(hostname)', '$ZONA')"
-REGISTRO=$(psql -At -c "SELECT string_agg(nombre || ' (' || zona || ')', ', ' \
- ORDER BY arranque) FROM servidores")
+2. **Capa de Datos y Almacenamiento (Parte B):**
+   - **Amazon RDS PostgreSQL Multi-AZ (`pewma-vg-db`):** instancia `db.t3.micro` (20 GiB `gp3` cifrado) en subredes privadas (`pewma-vg-db-subnets`), sin acceso público y con respaldos automáticos de 7 días.
+   - **AWS Secrets Manager:** credenciales de PostgreSQL recuperadas dinámicamente al iniciar cada instancia mediante `LabInstanceProfile`.
+   - **Amazon S3 (`pewma-vg-arcade`):** bucket privado con bloqueo de acceso público y versionado habilitado.
 
-# 6. El pie de página, con tus iniciales
-echo "<p>Pewma Arcade · VG · Servido por: $(hostname) ($ZONA) · \
-Registro en la base: $REGISTRO</p>" >> /var/www/html/index.html
+3. **Cómputo, Balanceo y Auto Scaling (Parte C):**
+   - **Launch Template (`pewma-vg-lt`):** Amazon Linux 2023 (`t3.micro`) con script automático (`user-data.sh`).
+   - **Application Load Balancer (`pewma-vg-alb`) y Target Group (`pewma-vg-tg`):** distribución HTTP (`80`) y *Health Checks* en `/`.
+   - **Auto Scaling Group (`pewma-vg-asg`):** mínimo 2, deseado 2 y máximo 4 instancias entre ambas zonas de disponibilidad, con escalado al 50% de CPU.
+
+## Contenido del Repositorio
+
+- `README.md`: documentación general de la arquitectura y listado de recursos creados.
+- `user-data.sh`: script de inicialización automática ejecutado por las instancias EC2 al arrancar.
+- `arquitectura-pewma-arcade.png`: diagrama completo de la solución (implementado en línea continua y diseño propuesto en línea punteada).
+- `arquitectura-pewma-arcade.lucidchart`: archivo fuente editable del diagrama de arquitectura.
